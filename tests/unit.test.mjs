@@ -203,7 +203,7 @@ await test('api/status', async () => {
   d = await (await st.fetch(new Request('http://x/api/status'))).json();
   assert.equal(d.llm.provider, 'openrouter');
   assert.equal(d.models.length, 4);
-  assert.deepEqual(d.stt, { provider: 'openrouter', model: 'openai/gpt-4o-transcribe', minGapMs: 1500 });
+  assert.deepEqual(d.stt, { provider: 'openrouter', model: 'openai/gpt-4o-transcribe', minGapMs: 800 });
   delete process.env.OPENROUTER_API_KEY;
 });
 
@@ -220,6 +220,7 @@ await test('api/answer lewat OpenRouter: model pilihan, header, reasoning', asyn
   assert.equal(sent[0].url, 'https://openrouter.ai/api/v1/chat/completions');
   assert.equal(sent[0].body.model, '~anthropic/claude-sonnet-latest');
   assert.equal(sent[0].body.reasoning, undefined);
+  assert.deepEqual(sent[0].body.provider, { sort: 'latency' });
   assert.equal(sent[0].headers.authorization, 'Bearer or-key');
   assert.ok(sent[0].headers['X-Title']);
   res = await answer.fetch(new Request('http://x', { method: 'POST', body: JSON.stringify({ question: 'q', settings: { model: '~google/gemini-flash-latest' } }) }));

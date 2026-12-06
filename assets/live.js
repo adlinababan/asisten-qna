@@ -22,7 +22,7 @@ const state = {
   interim: '',
   finalBuf: '',
   flushTimer: null,
-  pending: null, // pertanyaan yang sedang ditunggu kelanjutannya
+  auto: null, // jawaban otomatis terakhir (untuk menggabungkan kalimat lanjutan)
   lastAnswered: -1,
   meterStop: null,
   audioCtx: null,
@@ -34,6 +34,7 @@ const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) |
 const sourceMode = () => S.source || (IS_MOBILE || !navigator.mediaDevices?.getDisplayMedia ? 'mic' : 'zoom');
 const engineMode = () => S.sttEngine || (status?.stt ? 'whisper' : 'browser');
 const MIC_COOLDOWN_MS = 15000;
+const MERGE_WINDOW_MS = 4000;
 
 // ------------------------------------------------------------------ UI dasar
 function setFont(px) {
@@ -102,36 +103,27 @@ function commitLine(text) {
   if (state.lines.length > 400) state.lines.splice(0, 100); // batasi memori
   renderLine(line);
 
-  if (state.pending) {
-    state.pending.lines.push(line); // pertanyaan panjang / beberapa kalimat → digabung
-    armPending();
-  } else if (S.autoAnswer && line.q && Date.now() > state.autoPauseUntil) {
-    state.pending = { lines: [line] };
-    armPending();
+  const now = Date.now();
+  const a = state.auto;
+  // Kalimat lanjutan dari penanya yang sama → gabungkan & ulangi jawaban (masih sangat awal).
+  if (a && now - a.startedAt < MERGE_WINDOW_MS && (sourceMode() === 'zoom' || a.card.text.length < 40)) {
+    a.lines.push(line);
+    answer(a.lines.map((l) => l.text).join(' '), a.lines.map((l) => l.id), a.card, true);
+    return;
+  }
+  if (S.autoAnswer && line.q && now > state.autoPauseUntil) {
+    // Pertanyaan terdeteksi → langsung jawab, tanpa menunggu.
+    const card = answer(text, [line.id]);
+    state.auto = { lines: [line], card, startedAt: now };
   }
 }
 
-function armPending() {
-  const p = state.pending;
-  clearTimeout(p.timer);
-  if (p.lines.length >= 4) return firePending();
-  p.timer = setTimeout(firePending, engineMode() === 'whisper' ? 2000 : 2600);
-}
-
-function firePending() {
-  const p = state.pending;
-  state.pending = null;
-  if (!p) return;
-  clearTimeout(p.timer);
-  answer(p.lines.map((l) => l.text).join(' '), p.lines.map((l) => l.id));
-}
-
-// Web Speech mengirim potongan final per frasa; satukan sampai ada jeda 1,2 detik.
+// Web Speech mengirim potongan final per frasa; satukan sampai ada jeda 0,8 detik.
 function onFinalPhrase(text) {
   state.finalBuf = (state.finalBuf + ' ' + text).trim();
   renderInterim();
   clearTimeout(state.flushTimer);
-  state.flushTimer = setTimeout(flushFinal, 1200);
+  state.flushTimer = setTimeout(flushFinal, 800);
 }
 
 function flushFinal() {
@@ -145,7 +137,7 @@ function flushFinal() {
 // ------------------------------------------------------------------ menjawab
 function answerLatest() {
   state.autoPauseUntil = 0;
-  if (state.pending) return firePending();
+  state.auto = null;
   if (state.finalBuf) flushFinal();
   const fresh = state.lines.filter((l) => l.id > state.lastAnswered).slice(-3);
   let text = fresh.map((l) => l.text).join(' ');
@@ -160,22 +152,30 @@ function answerLatest() {
   answer(text, ids);
 }
 
-function answer(question, ids = []) {
+function answer(question, ids = [], reuseCard = null, merged = false) {
   if (sourceMode() === 'mic') state.autoPauseUntil = Date.now() + MIC_COOLDOWN_MS;
   if (ids.length) {
     state.lastAnswered = Math.max(state.lastAnswered, ...ids);
     markAnswered(ids);
   }
-  const transcript = state.lines.slice(-10).map((l) => l.text).join('\n');
-  const chunks = retrieve(question, docs);
-  const card = createAnswerCard(question, chunks);
-  const box = (pipWin ? pipWin.document : document).getElementById('answers');
-  box.querySelector('#ansEmpty')?.remove();
-  box.querySelectorAll('.answer-card.latest').forEach((c) => c.classList.remove('latest'));
-  box.prepend(card.el);
-  box.scrollTop = 0;
-  const cards = box.querySelectorAll('.answer-card');
-  for (let i = 30; i < cards.length; i++) cards[i].remove();
+  const transcript = state.lines.slice(-8).map((l) => l.text).join('\n');
+  const chunks = retrieve(question, docs, { budget: 5000, maxChunks: 6 });
+  let card = reuseCard;
+  if (card) {
+    card.controller.abort();
+    card.reset();
+    card.setQuestion(question, chunks);
+    if (merged) card.el.dataset.merged = '1';
+  } else {
+    card = createAnswerCard(question, chunks);
+    const box = (pipWin ? pipWin.document : document).getElementById('answers');
+    box.querySelector('#ansEmpty')?.remove();
+    box.querySelectorAll('.answer-card.latest').forEach((c) => c.classList.remove('latest'));
+    box.prepend(card.el);
+    box.scrollTop = 0;
+    const cards = box.querySelectorAll('.answer-card');
+    for (let i = 30; i < cards.length; i++) cards[i].remove();
+  }
 
   const payload = {
     question,
@@ -189,6 +189,18 @@ function answer(question, ids = []) {
     go();
   };
   go();
+  return card;
+}
+
+// ------------------------------------------------------------------ pemanasan server
+// Vercel Function yang "dingin" butuh waktu ekstra pada permintaan pertama; panggil ringan secara berkala.
+let warmTimer;
+function warmUp() {
+  for (const path of ['/api/answer', '/api/transcribe']) fetch(path, { method: 'GET', cache: 'no-store' }).catch(() => {});
+}
+function keepWarm(on) {
+  clearInterval(warmTimer);
+  if (on) warmTimer = setInterval(warmUp, 4 * 60 * 1000);
 }
 
 // ------------------------------------------------------------------ audio
@@ -258,6 +270,7 @@ async function startEngine() {
         track,
         ctx: state.audioCtx,
         minGapMs: status?.stt?.minGapMs ?? 5000,
+        silenceMs: 700,
         send: async (wav) => {
           const q = new URLSearchParams({ lang, hint: whisperHint() });
           const r = await apiFetch('/api/transcribe?' + q, { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav });
@@ -390,6 +403,8 @@ async function start() {
   setSttState('Menyiapkan…', true);
   startMeter(track, ctx);
   keepAwake();
+  warmUp();
+  keepWarm(true);
   await startEngine();
 }
 
@@ -401,6 +416,7 @@ async function stop() {
   state.stream?.getTracks().forEach((t) => t.stop());
   state.stream = null;
   state.track = null;
+  keepWarm(false);
   state.wakeLock?.release().catch(() => {});
   state.wakeLock = null;
   state.audioCtx?.close().catch(() => {});
@@ -528,6 +544,7 @@ function initControls() {
 async function init() {
   initControls();
   status = await initBadge();
+  warmUp();
   docs = await listDocs().catch(() => []);
   const active = docs.filter((d) => d.active !== false);
   if (!active.length) {

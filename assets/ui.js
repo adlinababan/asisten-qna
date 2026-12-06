@@ -26,42 +26,64 @@ export async function initBadge() {
 const fmtTime = (d) => d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 /** Kartu jawaban: pertanyaan + jawaban yang di-stream + sumber. */
+function sourceChips(chunks) {
+  const seen = new Set();
+  const labels = [];
+  for (const c of chunks) {
+    const label = c.page ? `${c.title} · hal. ${c.page}` : c.title;
+    if (!seen.has(label)) {
+      seen.add(label);
+      labels.push(label);
+    }
+  }
+  return labels.length
+    ? labels.slice(0, 5).map((s) => `<span class="chip" title="${escapeHtml(s)}">📄 ${escapeHtml(s)}</span>`).join('')
+    : '<span class="chip">Tanpa dokumen</span>';
+}
+
 export function createAnswerCard(question, chunks = []) {
   const el = document.createElement('article');
   el.className = 'answer-card latest';
-  const sources = [];
-  const seen = new Set();
-  for (const c of chunks) {
-    const label = c.page ? `${c.title} · hal. ${c.page}` : c.title;
-    if (seen.has(label)) continue;
-    seen.add(label);
-    sources.push(label);
-  }
   el.innerHTML = `
     <div class="q"><span class="qt">❓ ${escapeHtml(question)}</span><time>${fmtTime(new Date())}</time></div>
     <div class="a typing"></div>
     <div class="meta">
-      ${sources.length ? sources.slice(0, 5).map((s) => `<span class="chip" title="${escapeHtml(s)}">📄 ${escapeHtml(s)}</span>`).join('') : '<span class="chip">Tanpa dokumen</span>'}
+      <span class="sources">${sourceChips(chunks)}</span>
+      <span class="chip speed" hidden></span>
       <span class="spacer"></span>
       <button class="btn small" data-act="stop">Hentikan</button>
       <button class="btn small" data-act="copy" hidden>Salin</button>
       <button class="btn small" data-act="retry" hidden>Ulangi</button>
     </div>`;
   const body = el.querySelector('.a');
+  const speed = el.querySelector('.speed');
   let text = '';
   const card = {
     el,
     question,
+    t0: performance.now(),
     controller: new AbortController(),
     append(t) {
+      if (!text && t) {
+        speed.textContent = `⚡ ${((performance.now() - card.t0) / 1000).toFixed(1).replace('.', ',')} dtk`;
+        speed.title = 'Waktu sampai kata pertama jawaban muncul';
+        speed.hidden = false;
+      }
       text += t;
       body.innerHTML = renderAnswer(text);
+    },
+    setQuestion(q, chunks = []) {
+      card.question = q;
+      el.querySelector('.qt').textContent = '❓ ' + q;
+      el.querySelector('.sources').innerHTML = sourceChips(chunks);
     },
     get text() {
       return text;
     },
     reset() {
       text = '';
+      card.t0 = performance.now();
+      speed.hidden = true;
       body.innerHTML = '';
       body.classList.add('typing');
       card.controller = new AbortController();

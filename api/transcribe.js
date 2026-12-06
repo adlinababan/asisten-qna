@@ -7,6 +7,7 @@ const MAX_BYTES = 4_000_000; // batas body Vercel Function ±4,5 MB
 
 export default {
   async fetch(request) {
+    if (request.method === 'GET') return new Response(null, { status: 204 }); // pemanasan (warm-up)
     if (request.method !== 'POST') return json({ error: 'Gunakan metode POST.' }, 405);
     const denied = checkAuth(request);
     if (denied) return denied;

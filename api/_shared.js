@@ -88,7 +88,7 @@ export function getSTTConfig(env = process.env) {
       provider: 'openrouter',
       apiKey: env.OPENROUTER_API_KEY,
       model: env.STT_MODEL || 'openai/gpt-4o-transcribe',
-      minGapMs: 1500,
+      minGapMs: 800,
     },
     groq: env.GROQ_API_KEY && {
       provider: 'groq',

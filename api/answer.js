@@ -7,6 +7,7 @@ import { buildSystemPrompt, buildUserMessage, LENGTH_OPTIONS } from '../assets/p
 
 export default {
   async fetch(request) {
+    if (request.method === 'GET') return new Response(null, { status: 204 }); // pemanasan (warm-up)
     if (request.method !== 'POST') return json({ error: 'Gunakan metode POST.' }, 405);
     const denied = checkAuth(request);
     if (denied) return denied;
@@ -71,6 +72,8 @@ function reasoningEffort(cfg) {
 
 async function callLLM(cfg, messages, maxTokens, signal) {
   const base = { model: cfg.model, messages, stream: true, temperature: 0.4, max_tokens: maxTokens };
+  // OpenRouter: pilih penyedia dengan waktu respons tercepat untuk model ini.
+  if (cfg.provider === 'openrouter') base.provider = { sort: 'latency' };
   const effort = reasoningEffort(cfg);
   const withEffort = !effort
     ? base
