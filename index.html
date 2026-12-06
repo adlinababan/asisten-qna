@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sesi Live — Asisten Q&A</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%233b5bdb%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%227%22 fill=%22white%22/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">◉</span> Asisten Q&amp;A <small>untuk narasumber</small></div>
+    <nav>
+      <a href="./" class="active">Sesi Live</a>
+      <a href="./dokumen.html">Dokumen &amp; Prompt</a>
+    </nav>
+    <div id="llmBadge" class="badge">Memeriksa server…</div>
+  </header>
+
+  <main class="live">
+    <section class="card" style="margin-bottom:0">
+      <div class="controls">
+        <div class="row">
+          <button class="btn primary big" id="btnStart">▶ Mulai dengarkan Zoom</button>
+          <button class="btn big" id="btnStop" hidden>■ Berhenti</button>
+        </div>
+        <div class="listen-state">
+          <span class="dot" id="dot"></span>
+          <div>
+            <div class="small" id="sttState">Belum mendengarkan</div>
+            <div class="meter" title="Level suara dari Zoom"><i id="meter"></i></div>
+          </div>
+        </div>
+        <label class="ctl"><span>Mesin speech-to-text</span>
+          <select id="engine">
+            <option value="browser">Chrome/Edge bawaan — tanpa API key</option>
+            <option value="whisper">Transkripsi AI — lebih akurat</option>
+          </select>
+        </label>
+        <label class="ctl"><span>Bahasa yang didengar</span>
+          <select id="sttLang">
+            <option value="id">Indonesia</option>
+            <option value="en">English</option>
+            <option value="auto">Campuran / otomatis (Transkripsi AI)</option>
+          </select>
+        </label>
+        <label class="ctl"><span>Bahasa jawaban</span><select id="ansLang"></select></label>
+        <label class="ctl"><span>Panjang</span><select id="ansLen"></select></label>
+        <label class="ctl" id="modelCtl" hidden><span>Model AI</span><select id="model"></select></label>
+        <label class="toggle"><input type="checkbox" id="autoAnswer" /> Jawab otomatis</label>
+      </div>
+      <div id="notice" class="notice" hidden></div>
+      <details class="help" id="help">
+        <summary>Cara memakai (baca sekali sebelum acara)</summary>
+        <ol>
+          <li>Unggah paper Anda di halaman <a href="./dokumen.html">Dokumen &amp; Prompt</a>, isi profil dan konteks acara.</li>
+          <li>Masuk ke Zoom seperti biasa. Lalu klik <b>Mulai dengarkan Zoom</b> dan pilih sumber suara:
+            <ul>
+              <li><b>Zoom desktop di Windows:</b> pilih tab <i>Seluruh layar</i> → nyalakan <i>Bagikan juga audio sistem</i>.</li>
+              <li><b>Zoom desktop di Mac:</b> perbarui Chrome (versi 141+), pilih <i>Jendela</i>/<i>Seluruh layar</i> → nyalakan opsi audio sistem. Jika opsinya tidak muncul, pakai cara berikut.</li>
+              <li><b>Zoom versi web</b> (buka link Zoom → <i>Join from your browser</i>) di tab Chrome: pilih <i>Tab Chrome</i> → tab Zoom → nyalakan <i>Bagikan juga audio tab</i>. Cara ini bekerja di Windows maupun Mac.</li>
+            </ul>
+          </li>
+          <li>Yang didengar hanya suara dari Zoom (penanya/moderator), bukan mikrofon Anda.</li>
+          <li>Pertanyaan yang terdeteksi akan dijawab otomatis. Anda juga bisa menekan <kbd>Spasi</kbd> (atau tombol ⚡) untuk menjawab kalimat terakhir, klik <b>Jawab</b> pada baris transkrip, atau mengetik pertanyaan sendiri.</li>
+          <li>Klik <b>⧉ Jendela melayang</b> agar jawaban tetap terlihat di atas jendela Zoom.</li>
+        </ol>
+      </details>
+    </section>
+
+    <div class="cols">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Transkrip dari Zoom</h2>
+          <button class="btn small" id="btnClear">Bersihkan</button>
+        </div>
+        <div id="transcript"><div class="empty" id="trEmpty">Transkrip akan muncul di sini setelah Anda mulai mendengarkan.</div></div>
+        <div id="interim"></div>
+        <form class="ask" id="askForm">
+          <input type="text" id="askInput" placeholder="Ketik pertanyaan manual lalu Enter…" autocomplete="off" />
+          <button class="btn primary">Jawab</button>
+        </form>
+      </section>
+
+      <section class="panel" id="answersHome">
+        <div id="answersPanel">
+          <div class="answers-bar">
+            <h2>Jawaban untuk dibacakan</h2>
+            <button class="btn primary small" id="btnAnswerLast" title="Jawab kalimat terakhir dari transkrip">⚡ Jawab terakhir <kbd>Spasi</kbd></button>
+            <button class="btn small" id="fontDown" title="Perkecil huruf">A−</button>
+            <button class="btn small" id="fontUp" title="Perbesar huruf">A+</button>
+            <button class="btn small" id="btnPip" title="Tampilkan jawaban di jendela kecil yang selalu di atas">⧉ Jendela melayang</button>
+          </div>
+          <div id="answers"><div class="empty" id="ansEmpty">Belum ada jawaban.</div></div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <div id="toast" role="status"></div>
+  <script type="module" src="assets/live.js"></script>
+</body>
+</html>

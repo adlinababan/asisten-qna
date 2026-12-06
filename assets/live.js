@@ -1,0 +1,476 @@
+import { loadSettings, saveSettings, answerSettings } from './settings.js';
+import { LANG_OPTIONS, LENGTH_OPTIONS } from './prompt.js';
+import { listDocs } from './db.js';
+import { retrieve } from './rag.js';
+import { isQuestion } from './detect.js';
+import { escapeHtml } from './render.js';
+import { apiFetch, streamAnswer } from './api.js';
+import { toast, initBadge, createAnswerCard, runAnswer, fillModelSelect } from './ui.js';
+import { WebSpeechEngine, WhisperEngine, webSpeechSupport } from './stt.js';
+
+const $ = (s) => document.querySelector(s);
+const S = loadSettings();
+let docs = [];
+let status = null;
+
+const state = {
+  running: false,
+  stream: null,
+  track: null,
+  engine: null,
+  lines: [],
+  interim: '',
+  finalBuf: '',
+  flushTimer: null,
+  pending: null, // pertanyaan yang sedang ditunggu kelanjutannya
+  lastAnswered: -1,
+  meterStop: null,
+};
+
+// ------------------------------------------------------------------ UI dasar
+function setFont(px) {
+  S.fontSize = Math.max(14, Math.min(44, px));
+  document.documentElement.style.setProperty('--answer-size', S.fontSize + 'px');
+  if (pipWin) pipWin.document.documentElement.style.setProperty('--answer-size', S.fontSize + 'px');
+  saveSettings(S);
+}
+
+function fillSelect(sel, options, current) {
+  sel.innerHTML = Object.entries(options).map(([k, o]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('');
+}
+
+function showNotice(html) {
+  const n = $('#notice');
+  if (!html) {
+    n.hidden = true;
+    return;
+  }
+  n.innerHTML = html;
+  n.hidden = false;
+}
+
+function setSttState(text, on = state.running) {
+  $('#sttState').textContent = text;
+  $('#dot').classList.toggle('on', on);
+}
+
+function updateButtons() {
+  $('#btnStart').hidden = state.running;
+  $('#btnStop').hidden = !state.running;
+}
+
+// ------------------------------------------------------------------ transkrip
+const fmt = (t) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function renderLine(line) {
+  $('#trEmpty')?.remove();
+  const el = document.createElement('div');
+  el.className = 'line' + (line.q ? ' q' : '');
+  el.dataset.id = line.id;
+  el.innerHTML = `<time>${fmt(line.t)}</time><span class="lt">${escapeHtml(line.text)}</span><button class="btn small" title="Jawab kalimat ini">Jawab</button>`;
+  el.querySelector('button').addEventListener('click', () => answer(line.text, [line.id]));
+  const box = $('#transcript');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  box.appendChild(el);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function renderInterim() {
+  const parts = [state.finalBuf, state.interim].filter(Boolean).join(' ');
+  $('#interim').textContent = parts ? parts + ' …' : '';
+}
+
+function markAnswered(ids) {
+  for (const id of ids) document.querySelector(`.line[data-id="${id}"]`)?.classList.add('answered');
+}
+
+function commitLine(text) {
+  text = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!text) return;
+  const line = { id: state.lines.length, text, t: Date.now(), q: isQuestion(text) };
+  state.lines.push(line);
+  if (state.lines.length > 400) state.lines.splice(0, 100); // batasi memori
+  renderLine(line);
+
+  if (state.pending) {
+    state.pending.lines.push(line); // pertanyaan panjang / beberapa kalimat → digabung
+    armPending();
+  } else if (S.autoAnswer && line.q) {
+    state.pending = { lines: [line] };
+    armPending();
+  }
+}
+
+function armPending() {
+  const p = state.pending;
+  clearTimeout(p.timer);
+  if (p.lines.length >= 4) return firePending();
+  p.timer = setTimeout(firePending, S.sttEngine === 'whisper' ? 2000 : 2600);
+}
+
+function firePending() {
+  const p = state.pending;
+  state.pending = null;
+  if (!p) return;
+  clearTimeout(p.timer);
+  answer(p.lines.map((l) => l.text).join(' '), p.lines.map((l) => l.id));
+}
+
+// Web Speech mengirim potongan final per frasa; satukan sampai ada jeda 1,2 detik.
+function onFinalPhrase(text) {
+  state.finalBuf = (state.finalBuf + ' ' + text).trim();
+  renderInterim();
+  clearTimeout(state.flushTimer);
+  state.flushTimer = setTimeout(flushFinal, 1200);
+}
+
+function flushFinal() {
+  clearTimeout(state.flushTimer);
+  const t = state.finalBuf;
+  state.finalBuf = '';
+  renderInterim();
+  if (t) commitLine(t);
+}
+
+// ------------------------------------------------------------------ menjawab
+function answerLatest() {
+  if (state.pending) return firePending();
+  if (state.finalBuf) flushFinal();
+  const fresh = state.lines.filter((l) => l.id > state.lastAnswered).slice(-3);
+  let text = fresh.map((l) => l.text).join(' ');
+  let ids = fresh.map((l) => l.id);
+  if (state.interim) text = (text + ' ' + state.interim).trim();
+  if (!text && state.lines.length) {
+    const last = state.lines[state.lines.length - 1];
+    text = last.text;
+    ids = [last.id];
+  }
+  if (!text) return toast('Belum ada transkrip untuk dijawab.');
+  answer(text, ids);
+}
+
+function answer(question, ids = []) {
+  if (ids.length) {
+    state.lastAnswered = Math.max(state.lastAnswered, ...ids);
+    markAnswered(ids);
+  }
+  const transcript = state.lines.slice(-10).map((l) => l.text).join('\n');
+  const chunks = retrieve(question, docs);
+  const card = createAnswerCard(question, chunks);
+  const box = (pipWin ? pipWin.document : document).getElementById('answers');
+  box.querySelector('#ansEmpty')?.remove();
+  box.querySelectorAll('.answer-card.latest').forEach((c) => c.classList.remove('latest'));
+  box.prepend(card.el);
+  box.scrollTop = 0;
+  const cards = box.querySelectorAll('.answer-card');
+  for (let i = 30; i < cards.length; i++) cards[i].remove();
+
+  const payload = {
+    question,
+    transcript,
+    chunks: chunks.map(({ title, page, text }) => ({ title, page, text })),
+    settings: answerSettings(S),
+  };
+  const go = () => runAnswer(card, payload, streamAnswer);
+  card.onRetry = () => {
+    card.reset();
+    go();
+  };
+  go();
+}
+
+// ------------------------------------------------------------------ audio
+function startMeter(track) {
+  try {
+    const ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(new MediaStream([track]));
+    const an = ctx.createAnalyser();
+    an.fftSize = 1024;
+    src.connect(an);
+    const data = new Float32Array(an.fftSize);
+    let raf;
+    const tick = () => {
+      an.getFloatTimeDomainData(data);
+      let s = 0;
+      for (const x of data) s += x * x;
+      const rms = Math.sqrt(s / data.length);
+      $('#meter').style.width = Math.min(100, rms * 600) + '%';
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    state.meterStop = () => {
+      cancelAnimationFrame(raf);
+      ctx.close().catch(() => {});
+      $('#meter').style.width = '0';
+    };
+  } catch {
+    /* meter opsional */
+  }
+}
+
+function sttError(code, msg) {
+  const map = {
+    network: 'Pengenalan suara Chrome butuh koneksi internet yang stabil.',
+    'not-allowed': 'Izin pengenalan suara ditolak browser.',
+    'service-not-allowed': 'Layanan pengenalan suara tidak diizinkan di browser ini. Coba mesin "Transkripsi AI".',
+    'language-not-supported': 'Bahasa ini tidak didukung pengenalan suara browser.',
+    'audio-capture': 'Audio dari Zoom tidak bisa dibaca.',
+    unsupported: 'Browser ini belum bisa mengenali audio dari Zoom. Perbarui Chrome/Edge atau pilih mesin "Transkripsi AI".',
+    rate: 'Batas transkripsi tercapai sementara — dilanjutkan otomatis.',
+    ended: 'Berbagi audio dihentikan.',
+  };
+  toast(map[code] || `Speech-to-text: ${msg || code}`, 6000);
+  if (['unsupported', 'not-allowed', 'service-not-allowed', 'language-not-supported', 'loop', 'audio-capture'].includes(code)) {
+    setSttState('Pengenalan suara berhenti — lihat pesan', false);
+  }
+}
+
+function whisperHint() {
+  return docs
+    .filter((d) => d.active !== false)
+    .map((d) => d.title)
+    .join('; ')
+    .slice(0, 300);
+}
+
+async function startEngine() {
+  const track = state.track;
+  if (S.sttEngine === 'whisper') {
+    if (status && !status.whisper) {
+      showNotice('Mode <b>Transkripsi AI</b> butuh <code>OPENROUTER_API_KEY</code> atau <code>GROQ_API_KEY</code> di Environment Variables Vercel. Sementara ini pakai mesin bawaan Chrome/Edge.');
+      S.sttEngine = 'browser';
+      $('#engine').value = 'browser';
+      saveSettings(S);
+    } else {
+      const lang = S.sttLang === 'auto' ? '' : S.sttLang;
+      const eng = new WhisperEngine({
+        track,
+        minGapMs: status?.stt?.minGapMs ?? 5000,
+        send: async (wav) => {
+          const q = new URLSearchParams({ lang, hint: whisperHint() });
+          const r = await apiFetch('/api/transcribe?' + q, { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            const err = new Error(d.error || `HTTP ${r.status}`);
+            err.status = r.status;
+            throw err;
+          }
+          return d.text || '';
+        },
+        onText: (t) => commitLine(t),
+        onError: sttError,
+        onState: (s) => {
+          const label = { listening: `Mendengarkan (${status?.stt?.provider || 'AI'})…`, speech: 'Ada yang berbicara…', transcribing: 'Menyalin ucapan…', stopped: 'Berhenti' }[s];
+          if (label) setSttState(label, s !== 'stopped');
+        },
+      });
+      state.engine = eng;
+      await eng.start();
+      return;
+    }
+  }
+
+  const sup = webSpeechSupport();
+  if (!sup.ok) {
+    showNotice(escapeHtml(sup.reason));
+    setSttState('Mesin bawaan tidak tersedia', false);
+    return;
+  }
+  const eng = new WebSpeechEngine({
+    track,
+    lang: S.sttLang === 'en' ? 'en-US' : 'id-ID',
+    onInterim: (t) => {
+      state.interim = t;
+      renderInterim();
+    },
+    onFinal: onFinalPhrase,
+    onError: sttError,
+    onState: (s) => {
+      if (s === 'listening') setSttState('Mendengarkan (Chrome)…', true);
+    },
+  });
+  state.engine = eng;
+  eng.start();
+}
+
+async function stopEngine() {
+  const eng = state.engine;
+  state.engine = null;
+  if (eng) await eng.stop();
+  flushFinal();
+  state.interim = '';
+  renderInterim();
+}
+
+async function start() {
+  if (state.running) return;
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    return showNotice('Browser ini tidak mendukung berbagi layar + audio. Gunakan <b>Google Chrome</b> atau <b>Microsoft Edge</b> di laptop/PC.');
+  }
+  showNotice('');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 1 },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      systemAudio: 'include',
+      selfBrowserSurface: 'exclude',
+      surfaceSwitching: 'include',
+    });
+  } catch {
+    return toast('Pemilihan sumber dibatalkan.');
+  }
+  const track = stream.getAudioTracks()[0];
+  if (!track) {
+    stream.getTracks().forEach((t) => t.stop());
+    $('#help').open = true;
+    return showNotice('Audio tidak ikut dibagikan. Ulangi, lalu <b>nyalakan opsi "Bagikan audio"</b> di jendela pilihan (lihat <i>Cara memakai</i> di bawah).');
+  }
+  state.stream = stream;
+  state.track = track;
+  state.running = true;
+  track.addEventListener('ended', stop);
+  stream.getVideoTracks()[0]?.addEventListener('ended', stop);
+  updateButtons();
+  setSttState('Menyiapkan…', true);
+  startMeter(track);
+  await startEngine();
+}
+
+async function stop() {
+  if (!state.running) return;
+  state.running = false;
+  await stopEngine();
+  state.meterStop?.();
+  state.stream?.getTracks().forEach((t) => t.stop());
+  state.stream = null;
+  state.track = null;
+  updateButtons();
+  setSttState('Belum mendengarkan', false);
+}
+
+async function restartEngine() {
+  if (!state.running) return;
+  await stopEngine();
+  await startEngine();
+}
+
+// ------------------------------------------------------------------ jendela melayang
+let pipWin = null;
+async function openPip() {
+  if (pipWin) return pipWin.focus();
+  if (!('documentPictureInPicture' in window)) {
+    return toast('Jendela melayang butuh Chrome/Edge versi 116 atau lebih baru.');
+  }
+  const panel = $('#answersPanel');
+  pipWin = await window.documentPictureInPicture.requestWindow({ width: 460, height: 620 });
+  for (const sheet of document.styleSheets) {
+    try {
+      const style = pipWin.document.createElement('style');
+      style.textContent = [...sheet.cssRules].map((r) => r.cssText).join('\n');
+      pipWin.document.head.appendChild(style);
+    } catch {
+      const link = pipWin.document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = sheet.href;
+      pipWin.document.head.appendChild(link);
+    }
+  }
+  pipWin.document.title = 'Jawaban';
+  pipWin.document.body.classList.add('pip');
+  pipWin.document.documentElement.style.setProperty('--answer-size', S.fontSize + 'px');
+  pipWin.document.body.append(panel);
+  pipWin.document.addEventListener('keydown', onKey);
+  pipWin.document.getElementById('btnPip').textContent = '⤓ Kembalikan';
+  pipWin.addEventListener('pagehide', () => {
+    $('#answersHome').append(panel);
+    $('#btnPip').textContent = '⧉ Jendela melayang';
+    pipWin = null;
+  });
+}
+
+// ------------------------------------------------------------------ input
+function onKey(e) {
+  const tag = (e.target?.tagName || '').toLowerCase();
+  if (['input', 'textarea', 'select'].includes(tag) || e.target?.isContentEditable) return;
+  if (e.code === 'Space' && !e.repeat) {
+    e.preventDefault();
+    answerLatest();
+  }
+}
+
+function initControls() {
+  fillSelect($('#ansLang'), LANG_OPTIONS, S.lang);
+  fillSelect($('#ansLen'), LENGTH_OPTIONS, S.length);
+  $('#engine').value = S.sttEngine;
+  $('#sttLang').value = S.sttLang;
+  $('#autoAnswer').checked = S.autoAnswer;
+  setFont(S.fontSize);
+
+  $('#ansLang').addEventListener('change', (e) => { S.lang = e.target.value; saveSettings(S); });
+  $('#ansLen').addEventListener('change', (e) => { S.length = e.target.value; saveSettings(S); });
+  $('#autoAnswer').addEventListener('change', (e) => { S.autoAnswer = e.target.checked; saveSettings(S); });
+  $('#engine').addEventListener('change', (e) => {
+    S.sttEngine = e.target.value;
+    if (S.sttEngine === 'browser' && S.sttLang === 'auto') {
+      S.sttLang = 'id';
+      $('#sttLang').value = 'id';
+    }
+    saveSettings(S);
+    showNotice('');
+    restartEngine();
+  });
+  $('#sttLang').addEventListener('change', (e) => {
+    S.sttLang = e.target.value;
+    if (S.sttLang === 'auto' && S.sttEngine === 'browser') {
+      toast('Mode campuran hanya untuk Transkripsi AI; mesin bawaan Chrome akan memakai Bahasa Indonesia.');
+    }
+    saveSettings(S);
+    restartEngine();
+  });
+
+  $('#btnStart').addEventListener('click', start);
+  $('#btnStop').addEventListener('click', stop);
+  $('#btnAnswerLast').addEventListener('click', answerLatest);
+  $('#fontUp').addEventListener('click', () => setFont(S.fontSize + 2));
+  $('#fontDown').addEventListener('click', () => setFont(S.fontSize - 2));
+  $('#btnPip').addEventListener('click', () => (pipWin ? pipWin.close() : openPip().catch((e) => toast('Gagal membuka jendela melayang: ' + e.message))));
+  $('#btnClear').addEventListener('click', () => {
+    state.lines = [];
+    state.lastAnswered = -1;
+    $('#transcript').innerHTML = '<div class="empty" id="trEmpty">Transkrip dibersihkan.</div>';
+  });
+  $('#askForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = $('#askInput').value.trim();
+    if (!q) return;
+    $('#askInput').value = '';
+    answer(q);
+  });
+  document.addEventListener('keydown', onKey);
+}
+
+async function init() {
+  initControls();
+  status = await initBadge();
+  docs = await listDocs().catch(() => []);
+  const active = docs.filter((d) => d.active !== false);
+  if (!active.length) {
+    showNotice('Belum ada paper aktif. <a href="./dokumen.html">Unggah dokumen</a> agar jawaban sesuai isi penelitian Anda (tanpa dokumen, AI menjawab dengan pengetahuan umum).');
+  }
+  if (status && !status.llm) {
+    showNotice('Server belum punya API key AI. Isi <code>GROQ_API_KEY</code> (gratis di console.groq.com) di <b>Vercel → Settings → Environment Variables</b>, lalu redeploy.');
+  }
+  const opt = $('#engine').querySelector('option[value=whisper]');
+  if (status?.stt) opt.textContent = `Transkripsi AI — ${status.stt.provider} · ${status.stt.model.replace(/^.*\//, '')}`;
+  else if (status) opt.textContent = 'Transkripsi AI — butuh OPENROUTER/GROQ key';
+  if (fillModelSelect($('#model'), status, S.model)) {
+    $('#modelCtl').hidden = false;
+    $('#model').addEventListener('change', (e) => { S.model = e.target.value; saveSettings(S); });
+  }
+}
+
+// Kait untuk pengujian otomatis.
+window.__qna = { commitLine, answerLatest, state, WhisperEngine };
+
+init();

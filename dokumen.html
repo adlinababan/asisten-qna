@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dokumen & Prompt — Asisten Q&A</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%233b5bdb%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%227%22 fill=%22white%22/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">◉</span> Asisten Q&amp;A <small>untuk narasumber</small></div>
+    <nav>
+      <a href="./">Sesi Live</a>
+      <a href="./dokumen.html" class="active">Dokumen &amp; Prompt</a>
+    </nav>
+    <div id="llmBadge" class="badge">Memeriksa server…</div>
+  </header>
+
+  <main class="wrap">
+    <!-- 1. Unggah -->
+    <section class="card">
+      <h2>1. Artikel / paper referensi</h2>
+      <p class="sub">Unggah paper yang akan Anda presentasikan. Teksnya disimpan di browser ini saja; hanya potongan yang relevan dengan pertanyaan yang dikirim ke AI.</p>
+
+      <div id="drop" class="drop" tabindex="0" role="button" aria-label="Pilih file untuk diunggah">
+        <strong>Tarik &amp; lepas file di sini, atau klik untuk memilih</strong>
+        <p>PDF, DOCX, TXT, atau MD · bisa beberapa file sekaligus · PDF hasil scan (gambar) tidak bisa dibaca</p>
+        <input id="fileInput" type="file" accept=".pdf,.docx,.txt,.md,application/pdf" multiple hidden />
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label class="switch"><input type="checkbox" id="skipRefs" /> Abaikan bagian Daftar Pustaka / References</label>
+      </div>
+      <div id="jobs" class="jobs"></div>
+
+      <details style="margin-top:14px">
+        <summary class="small" style="cursor:pointer;font-weight:600;color:var(--accent)">Atau tempel teks secara manual (abstrak, catatan, poin penting, FAQ)</summary>
+        <label class="field" for="pasteTitle">Judul</label>
+        <input type="text" id="pasteTitle" placeholder="mis. Catatan jawaban untuk pertanyaan umum" />
+        <label class="field" for="pasteText">Isi teks</label>
+        <textarea id="pasteText" rows="6" placeholder="Tempel teks di sini…"></textarea>
+        <div class="row" style="margin-top:8px"><button class="btn primary" id="pasteAdd">Tambahkan sebagai dokumen</button></div>
+      </details>
+
+      <h3 style="margin:20px 0 8px;font-size:15px">Dokumen tersimpan <span id="docCount" class="muted small"></span></h3>
+      <div id="docList" class="doclist"></div>
+    </section>
+
+    <!-- 2. Profil & acara -->
+    <section class="card">
+      <div class="row"><h2 style="flex:1">2. Profil narasumber &amp; konteks acara</h2><span class="saved" id="saved1">Tersimpan ✓</span></div>
+      <p class="sub">Membantu AI menjawab dengan sudut pandang dan istilah yang tepat.</p>
+      <div class="grid2">
+        <div>
+          <label class="field" for="profile">Profil narasumber <span>(nama, jabatan, bidang keahlian)</span></label>
+          <textarea id="profile" rows="4" placeholder="mis. Dr. Nama Anda, dosen Sistem Informasi. Keahlian: AI, IoT, otomasi proses bisnis."></textarea>
+        </div>
+        <div>
+          <label class="field" for="event">Konteks acara <span>(judul, audiens, tujuan)</span></label>
+          <textarea id="event" rows="4" placeholder="mis. Presentasi paper di konferensi internasional; audiens peneliti & reviewer; sesi tanya jawab 10 menit."></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Gaya jawaban -->
+    <section class="card">
+      <div class="row"><h2 style="flex:1">3. Bahasa &amp; panjang jawaban</h2><span class="saved" id="saved2">Tersimpan ✓</span></div>
+      <label class="field">Bahasa jawaban</label>
+      <div class="seg" id="langSeg"></div>
+      <label class="field">Panjang jawaban</label>
+      <div class="seg" id="lengthSeg"></div>
+      <div id="modelBox" hidden>
+        <label class="field" for="modelSel">Model AI <span>(OpenRouter)</span></label>
+        <div class="row">
+          <select id="modelSel" style="width:auto;min-width:320px"></select>
+          <input type="text" id="modelCustom" style="width:280px" placeholder="atau ketik slug lain, mis. openai/gpt-5.2" />
+        </div>
+        <p class="muted small" style="margin:6px 0 0">Untuk sesi tanya jawab, Claude Sonnet adalah keseimbangan terbaik antara akurasi dan kecepatan. Pakai Opus bila pertanyaannya sangat teknis, atau Gemini Flash bila ingin paling cepat.</p>
+      </div>
+      <p class="muted small" style="margin:10px 0 0">Pengaturan ini juga bisa diubah langsung di halaman Sesi Live.</p>
+    </section>
+
+    <!-- 4. Prompt -->
+    <section class="card">
+      <div class="row"><h2 style="flex:1">4. Prompt AI</h2><span class="saved" id="saved3">Tersimpan ✓</span><button class="btn small" id="resetPrompt">Kembalikan ke default</button></div>
+      <p class="sub">Instruksi yang dipakai AI setiap kali menyiapkan jawaban. Silakan sesuaikan gaya bicara Anda.</p>
+      <textarea id="prompt" class="mono" spellcheck="false"></textarea>
+      <div class="legend">Placeholder otomatis: <code>{{PROFIL}}</code> <code>{{ACARA}}</code> <code>{{BAHASA}}</code> <code>{{PANJANG}}</code>. Potongan dokumen, transkrip terakhir, dan pertanyaan ditambahkan otomatis di bawah prompt ini.</div>
+    </section>
+
+    <!-- 5. Uji -->
+    <section class="card">
+      <h2>5. Uji jawaban</h2>
+      <p class="sub">Coba ketik pertanyaan yang mungkin muncul dari audiens untuk melihat hasilnya sebelum acara.</p>
+      <form id="testForm" class="row">
+        <input type="text" id="testQ" style="flex:1" placeholder="mis. Apa kontribusi utama penelitian Anda? / What are the limitations of your method?" />
+        <button class="btn primary" id="testBtn">Uji</button>
+      </form>
+      <div id="testOut" style="margin-top:14px"></div>
+    </section>
+  </main>
+  <div id="toast" role="status"></div>
+  <script type="module" src="assets/docs.js"></script>
+</body>
+</html>

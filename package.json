@@ -1,0 +1,14 @@
+{
+  "name": "asisten-qna",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Asisten tanya-jawab real-time untuk narasumber: mendengar pertanyaan dari Zoom dan menyiapkan jawaban berbasis paper Anda.",
+  "type": "module",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "test": "node tests/unit.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
