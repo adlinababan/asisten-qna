@@ -112,6 +112,35 @@ export function chunkPages(pages, target = 900) {
   return chunks;
 }
 
+// Kamus kecil istilah tanya-jawab akademik (Indonesia ↔ Inggris) agar pertanyaan dan paper beda bahasa tetap cocok.
+const SYNONYM_GROUPS = [
+  ['limitation', 'keterbatasan', 'kelemahan', 'weakness', 'kekurangan', 'drawback', 'constraint', 'kendala'],
+  ['future', 'selanjutnya', 'lanjutan', 'saran', 'recommendation', 'rekomendasi', 'pengembangan'],
+  ['contribution', 'kontribusi', 'novelty', 'kebaruan', 'originality', 'state', 'gap', 'celah'],
+  ['method', 'metode', 'methodology', 'metodologi', 'approach', 'pendekatan', 'framework', 'kerangka'],
+  ['result', 'hasil', 'finding', 'temuan', 'outcome', 'performance', 'kinerja', 'performa'],
+  ['accuracy', 'accurate', 'akurasi', 'akurat', 'precision', 'presisi', 'recall', 'f1', 'error', 'galat'],
+  ['data', 'dataset', 'sample', 'sampel', 'respondent', 'responden', 'participant', 'partisipan'],
+  ['implementation', 'implementasi', 'deployment', 'penerapan', 'application', 'aplikasi'],
+  ['cost', 'biaya', 'price', 'harga', 'budget', 'anggaran'],
+  ['evaluation', 'evaluasi', 'validation', 'validasi', 'testing', 'pengujian', 'uji'],
+  ['conclusion', 'kesimpulan', 'simpulan'],
+  ['challenge', 'tantangan', 'problem', 'masalah', 'permasalahan', 'issue'],
+  ['benefit', 'manfaat', 'impact', 'dampak', 'advantage', 'kelebihan', 'keunggulan'],
+  ['security', 'keamanan', 'privacy', 'privasi'],
+  ['user', 'pengguna', 'users'],
+];
+const SYNONYMS = new Map();
+for (const group of SYNONYM_GROUPS) {
+  const stems = group.map(stem);
+  for (const w of stems) SYNONYMS.set(w, stems);
+}
+export function expandQuery(tokens) {
+  const out = new Set(tokens);
+  for (const t of tokens) for (const s of SYNONYMS.get(t) || []) out.add(s);
+  return [...out];
+}
+
 const tokenCache = new WeakMap();
 function chunkTokens(chunk) {
   let t = tokenCache.get(chunk);
@@ -136,7 +165,7 @@ export function retrieve(query, docs, { budget = 7000, maxChunks = 8 } = {}) {
   const all = [];
   for (const d of active) d.chunks.forEach((c, i) => all.push({ d, c, i }));
 
-  const q = [...new Set(tokenize(query))];
+  const q = expandQuery([...new Set(tokenize(query))]);
   const results = [];
   const used = new Set();
   let size = 0;

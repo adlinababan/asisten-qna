@@ -2,7 +2,7 @@ import { loadSettings, saveSettings, answerSettings } from './settings.js';
 import { LANG_OPTIONS, LENGTH_OPTIONS } from './prompt.js';
 import { listDocs } from './db.js';
 import { retrieve } from './rag.js';
-import { isQuestion } from './detect.js';
+import { classify } from './detect.js';
 import { escapeHtml } from './render.js';
 import { apiFetch, streamAnswer } from './api.js';
 import { toast, initBadge, createAnswerCard, runAnswer, fillModelSelect } from './ui.js';
@@ -23,6 +23,7 @@ const state = {
   finalBuf: '',
   flushTimer: null,
   auto: null, // jawaban otomatis terakhir (untuk menggabungkan kalimat lanjutan)
+  awaitQ: null, // kalimat pembuka yang sedang menunggu isi pertanyaan
   lastAnswered: -1,
   meterStop: null,
   audioCtx: null,
@@ -35,6 +36,8 @@ const sourceMode = () => S.source || (IS_MOBILE || !navigator.mediaDevices?.getD
 const engineMode = () => S.sttEngine || (status?.stt ? 'whisper' : 'browser');
 const MIC_COOLDOWN_MS = 15000;
 const MERGE_WINDOW_MS = 4000;
+const INTRO_WAIT_MS = 12000; // setelah "I have a question for you", tunggu isi pertanyaannya
+const TOPIC_FALLBACK_MS = 5000; // "Saya ada pertanyaan terkait X" tanpa lanjutan → jawab topiknya
 
 // ------------------------------------------------------------------ UI dasar
 function setFont(px) {
@@ -76,7 +79,7 @@ const fmt = (t) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', mi
 function renderLine(line) {
   $('#trEmpty')?.remove();
   const el = document.createElement('div');
-  el.className = 'line' + (line.q ? ' q' : '');
+  el.className = 'line' + (line.q ? ' q' : '') + (line.kind?.startsWith('intro') ? ' intro' : '');
   el.dataset.id = line.id;
   el.innerHTML = `<time>${fmt(line.t)}</time><span class="lt">${escapeHtml(line.text)}</span><button class="btn small" title="Jawab kalimat ini">Jawab</button>`;
   el.querySelector('button').addEventListener('click', () => answer(line.text, [line.id]));
@@ -95,10 +98,16 @@ function markAnswered(ids) {
   for (const id of ids) document.querySelector(`.line[data-id="${id}"]`)?.classList.add('answered');
 }
 
+function startAuto(lines) {
+  const card = answer(lines.map((l) => l.text).join(' '), lines.map((l) => l.id));
+  state.auto = { lines: [...lines], card, startedAt: Date.now() };
+}
+
 function commitLine(text) {
   text = String(text || '').replace(/\s+/g, ' ').trim();
   if (!text) return;
-  const line = { id: state.lines.length, text, t: Date.now(), q: isQuestion(text) };
+  const kind = classify(text);
+  const line = { id: state.lines.length, text, t: Date.now(), kind, q: kind === 'question' };
   state.lines.push(line);
   if (state.lines.length > 400) state.lines.splice(0, 100); // batasi memori
   renderLine(line);
@@ -111,11 +120,44 @@ function commitLine(text) {
     answer(a.lines.map((l) => l.text).join(' '), a.lines.map((l) => l.id), a.card, true);
     return;
   }
-  if (S.autoAnswer && line.q && now > state.autoPauseUntil) {
-    // Pertanyaan terdeteksi → langsung jawab, tanpa menunggu.
-    const card = answer(text, [line.id]);
-    state.auto = { lines: [line], card, startedAt: now };
+  if (!S.autoAnswer || now <= state.autoPauseUntil) {
+    state.awaitQ = null;
+    return;
   }
+
+  // Sedang menunggu isi pertanyaan setelah kalimat pembuka.
+  const w = state.awaitQ;
+  if (w && now < w.until) {
+    clearTimeout(w.timer);
+    w.lines.push(line);
+    if (kind === 'intro' || (kind === 'other' && text.split(' ').length < 3)) {
+      w.until = now + INTRO_WAIT_MS; // "okay", "yes please", pembuka lagi → terus menunggu
+      return;
+    }
+    state.awaitQ = null;
+    setWaiting(false);
+    startAuto(w.lines);
+    return;
+  }
+
+  if (kind === 'intro' || kind === 'intro-topic') {
+    state.awaitQ = { lines: [line], until: now + INTRO_WAIT_MS };
+    setWaiting(true);
+    const ref = state.awaitQ;
+    ref.timer = setTimeout(() => {
+      if (state.awaitQ !== ref) return;
+      state.awaitQ = null;
+      setWaiting(false);
+      if (kind === 'intro-topic' && ref.lines.length === 1) startAuto(ref.lines);
+    }, kind === 'intro-topic' ? TOPIC_FALLBACK_MS : INTRO_WAIT_MS);
+    return;
+  }
+  if (kind === 'question') startAuto([line]);
+}
+
+function setWaiting(on) {
+  document.querySelectorAll('.line.waiting').forEach((el) => el.classList.remove('waiting'));
+  if (on) document.querySelector('#transcript .line:last-of-type')?.classList.add('waiting');
 }
 
 // Web Speech mengirim potongan final per frasa; satukan sampai ada jeda 0,8 detik.
@@ -138,6 +180,9 @@ function flushFinal() {
 function answerLatest() {
   state.autoPauseUntil = 0;
   state.auto = null;
+  if (state.awaitQ) clearTimeout(state.awaitQ.timer);
+  state.awaitQ = null;
+  setWaiting(false);
   if (state.finalBuf) flushFinal();
   const fresh = state.lines.filter((l) => l.id > state.lastAnswered).slice(-3);
   let text = fresh.map((l) => l.text).join(' ');

@@ -1,6 +1,6 @@
 // Uji unit tanpa dependensi:  node tests/unit.test.mjs
 import assert from 'node:assert/strict';
-import { isQuestion } from '../assets/detect.js';
+import { isQuestion, classify } from '../assets/detect.js';
 import { renderAnswer } from '../assets/render.js';
 import { chunkPages, retrieve, stripReferences, tokenize } from '../assets/rag.js';
 import { buildSystemPrompt, buildUserMessage, DEFAULT_PROMPT } from '../assets/prompt.js';
@@ -30,6 +30,36 @@ await test('deteksi pertanyaan ID/EN', () => {
   for (const s of ['Terima kasih atas waktunya', 'Baik kita lanjut ke sesi berikutnya ya', 'Selamat pagi semuanya', 'oke']) {
     assert.equal(isQuestion(s), false, s);
   }
+});
+
+await test('kalimat pembuka pertanyaan (intro) ID/EN', () => {
+  const cases = {
+    'I have a question for you': 'intro',
+    'Can I ask you a question?': 'intro',
+    'Thank you for your presentation. I have a question.': 'intro',
+    'Terima kasih Pak, saya mau bertanya': 'intro',
+    'boleh saya bertanya bu': 'intro',
+    'My question is': 'intro',
+    'I have a question about your dataset size': 'intro-topic',
+    'Saya ada pertanyaan terkait biaya implementasinya': 'intro-topic',
+    'In your opinion, what are the limitations of your research?': 'question',
+    'in your opinion the limitations of your research': 'question',
+    'Izin bertanya Bu terkait dataset yang dipakai': 'question',
+    'Baik pak': 'other',
+    'Terima kasih atas presentasinya': 'other',
+    'Baik kita lanjut ke sesi berikutnya ya': 'other',
+  };
+  for (const [t, want] of Object.entries(cases)) assert.equal(classify(t), want, t);
+});
+
+await test('pertanyaan EN cocok dengan paper ID (kamus istilah)', () => {
+  const docs = [{ id: 'a', title: 'P', chunks: [
+    { text: 'Pendahuluan tentang akuaponik dan IoT di Medan.', page: 1 },
+    { text: 'Keterbatasan penelitian ini adalah jumlah kolam uji yang hanya tiga unit.', page: 7 },
+    { text: 'Hasil menunjukkan akurasi 92 persen.', page: 5 },
+  ] }];
+  assert.equal(retrieve('what are the limitations of your research', docs, { budget: 200 })[0].page, 7);
+  assert.equal(retrieve('how accurate is the model', docs, { budget: 200 })[0].page, 5);
 });
 
 await test('render jawaban aman & berformat', () => {
