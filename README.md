@@ -43,6 +43,15 @@ node tests/unit.test.mjs      # uji otomatis
 
 ## Cara memakai saat acara
 
+### Cara A — HP sebagai pendengar (paling mudah)
+1. Di laptop, buka **Dokumen & Prompt** → unggah paper → klik **⬇ Ekspor**. Kirim file `.json`-nya ke HP (WhatsApp/Drive).
+2. Di HP, buka aplikasi (Chrome di Android / Safari di iPhone) → **Dokumen & Prompt** → **⬆ Impor** file tadi.
+3. Buka **Sesi Live** di HP, pilih sumber suara **Mikrofon**, tekan **Mulai**, lalu izinkan mikrofon. Layar HP dijaga tetap menyala.
+4. Letakkan HP di dekat **speaker laptop**. Jangan pakai headset di laptop, karena HP harus bisa mendengar suara Zoom. Presentasikan PPT di Zoom seperti biasa.
+5. Setelah jawaban muncul, deteksi otomatis dijeda 15 detik agar suara Anda saat membacakan jawaban tidak dianggap pertanyaan baru. Tombol **⚡ Jawab terakhir** tetap bisa dipakai kapan saja.
+
+### Cara B — langsung di laptop
+
 1. Unggah paper di **Dokumen & Prompt**, isi profil dan konteks acara, lalu coba beberapa pertanyaan di **Uji jawaban**.
 2. Masuk ke Zoom. Buka **Sesi Live** → **Mulai dengarkan Zoom**, lalu pilih sumber:
    - **Windows + Zoom desktop:** *Seluruh layar* → nyalakan **Bagikan juga audio sistem**.

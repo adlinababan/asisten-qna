@@ -25,7 +25,15 @@ const state = {
   pending: null, // pertanyaan yang sedang ditunggu kelanjutannya
   lastAnswered: -1,
   meterStop: null,
+  audioCtx: null,
+  wakeLock: null,
+  autoPauseUntil: 0, // mode mikrofon: jeda deteksi otomatis saat narasumber membacakan jawaban
 };
+
+const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+const sourceMode = () => S.source || (IS_MOBILE || !navigator.mediaDevices?.getDisplayMedia ? 'mic' : 'zoom');
+const engineMode = () => S.sttEngine || (status?.stt ? 'whisper' : 'browser');
+const MIC_COOLDOWN_MS = 15000;
 
 // ------------------------------------------------------------------ UI dasar
 function setFont(px) {
@@ -55,7 +63,9 @@ function setSttState(text, on = state.running) {
 }
 
 function updateButtons() {
+  $('#btnStart').textContent = sourceMode() === 'mic' ? '▶ Mulai dengarkan (mikrofon)' : '▶ Mulai dengarkan Zoom';
   $('#btnStart').hidden = state.running;
+  document.body.classList.toggle('running', state.running);
   $('#btnStop').hidden = !state.running;
 }
 
@@ -95,7 +105,7 @@ function commitLine(text) {
   if (state.pending) {
     state.pending.lines.push(line); // pertanyaan panjang / beberapa kalimat → digabung
     armPending();
-  } else if (S.autoAnswer && line.q) {
+  } else if (S.autoAnswer && line.q && Date.now() > state.autoPauseUntil) {
     state.pending = { lines: [line] };
     armPending();
   }
@@ -105,7 +115,7 @@ function armPending() {
   const p = state.pending;
   clearTimeout(p.timer);
   if (p.lines.length >= 4) return firePending();
-  p.timer = setTimeout(firePending, S.sttEngine === 'whisper' ? 2000 : 2600);
+  p.timer = setTimeout(firePending, engineMode() === 'whisper' ? 2000 : 2600);
 }
 
 function firePending() {
@@ -134,6 +144,7 @@ function flushFinal() {
 
 // ------------------------------------------------------------------ menjawab
 function answerLatest() {
+  state.autoPauseUntil = 0;
   if (state.pending) return firePending();
   if (state.finalBuf) flushFinal();
   const fresh = state.lines.filter((l) => l.id > state.lastAnswered).slice(-3);
@@ -150,6 +161,7 @@ function answerLatest() {
 }
 
 function answer(question, ids = []) {
+  if (sourceMode() === 'mic') state.autoPauseUntil = Date.now() + MIC_COOLDOWN_MS;
   if (ids.length) {
     state.lastAnswered = Math.max(state.lastAnswered, ...ids);
     markAnswered(ids);
@@ -180,9 +192,8 @@ function answer(question, ids = []) {
 }
 
 // ------------------------------------------------------------------ audio
-function startMeter(track) {
+function startMeter(track, ctx) {
   try {
-    const ctx = new AudioContext();
     const src = ctx.createMediaStreamSource(new MediaStream([track]));
     const an = ctx.createAnalyser();
     an.fftSize = 1024;
@@ -200,7 +211,7 @@ function startMeter(track) {
     tick();
     state.meterStop = () => {
       cancelAnimationFrame(raf);
-      ctx.close().catch(() => {});
+      src.disconnect();
       $('#meter').style.width = '0';
     };
   } catch {
@@ -235,9 +246,9 @@ function whisperHint() {
 
 async function startEngine() {
   const track = state.track;
-  if (S.sttEngine === 'whisper') {
+  if (engineMode() === 'whisper') {
     if (status && !status.whisper) {
-      showNotice('Mode <b>Transkripsi AI</b> butuh <code>OPENROUTER_API_KEY</code> atau <code>GROQ_API_KEY</code> di Environment Variables Vercel. Sementara ini pakai mesin bawaan Chrome/Edge.');
+      showNotice('Mode <b>Transkripsi AI</b> butuh <code>OPENROUTER_API_KEY</code> atau <code>GROQ_API_KEY</code> di Environment Variables Vercel. Sementara ini pakai mesin bawaan browser.');
       S.sttEngine = 'browser';
       $('#engine').value = 'browser';
       saveSettings(S);
@@ -245,6 +256,7 @@ async function startEngine() {
       const lang = S.sttLang === 'auto' ? '' : S.sttLang;
       const eng = new WhisperEngine({
         track,
+        ctx: state.audioCtx,
         minGapMs: status?.stt?.minGapMs ?? 5000,
         send: async (wav) => {
           const q = new URLSearchParams({ lang, hint: whisperHint() });
@@ -270,14 +282,15 @@ async function startEngine() {
     }
   }
 
-  const sup = webSpeechSupport();
+  const useTrack = sourceMode() === 'zoom';
+  const sup = webSpeechSupport(useTrack);
   if (!sup.ok) {
     showNotice(escapeHtml(sup.reason));
     setSttState('Mesin bawaan tidak tersedia', false);
     return;
   }
   const eng = new WebSpeechEngine({
-    track,
+    track: useTrack ? track : null,
     lang: S.sttLang === 'en' ? 'en-US' : 'id-ID',
     onInterim: (t) => {
       state.interim = t;
@@ -286,7 +299,7 @@ async function startEngine() {
     onFinal: onFinalPhrase,
     onError: sttError,
     onState: (s) => {
-      if (s === 'listening') setSttState('Mendengarkan (Chrome)…', true);
+      if (s === 'listening') setSttState('Mendengarkan (browser)…', true);
     },
   });
   state.engine = eng;
@@ -302,12 +315,11 @@ async function stopEngine() {
   renderInterim();
 }
 
-async function start() {
-  if (state.running) return;
+async function captureZoomAudio() {
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    return showNotice('Browser ini tidak mendukung berbagi layar + audio. Gunakan <b>Google Chrome</b> atau <b>Microsoft Edge</b> di laptop/PC.');
+    showNotice('Perangkat ini tidak bisa mengambil audio Zoom secara langsung. Pilih sumber suara <b>Mikrofon</b> dan letakkan perangkat di dekat speaker laptop.');
+    return null;
   }
-  showNotice('');
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
@@ -318,22 +330,66 @@ async function start() {
       surfaceSwitching: 'include',
     });
   } catch {
-    return toast('Pemilihan sumber dibatalkan.');
+    toast('Pemilihan sumber dibatalkan.');
+    return null;
   }
-  const track = stream.getAudioTracks()[0];
-  if (!track) {
+  if (!stream.getAudioTracks()[0]) {
     stream.getTracks().forEach((t) => t.stop());
     $('#help').open = true;
-    return showNotice('Audio tidak ikut dibagikan. Ulangi, lalu <b>nyalakan opsi "Bagikan audio"</b> di jendela pilihan (lihat <i>Cara memakai</i> di bawah).');
+    showNotice('Audio tidak ikut dibagikan. Ulangi, lalu <b>nyalakan opsi "Bagikan audio"</b> di jendela pilihan (lihat <i>Cara memakai</i> di bawah).');
+    return null;
   }
+  return stream;
+}
+
+async function captureMic() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showNotice('Browser ini tidak bisa memakai mikrofon. Buka lewat <b>Chrome</b> (Android) atau <b>Safari</b> (iPhone), dan pastikan alamatnya diawali https://.');
+    return null;
+  }
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (err) {
+    showNotice('Izin mikrofon ditolak atau mikrofon sedang dipakai aplikasi lain. Izinkan mikrofon untuk situs ini di pengaturan browser, lalu coba lagi.' + (err?.name ? ` <span class="muted">(${escapeHtml(err.name)})</span>` : ''));
+    return null;
+  }
+}
+
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator && document.visibilityState === 'visible' && state.running) {
+      state.wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {
+    /* tidak didukung / ditolak */
+  }
+}
+
+async function start() {
+  if (state.running) return;
+  showNotice('');
+  // AudioContext dibuat langsung saat tombol ditekan (wajib di iPhone/Safari).
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume().catch(() => {});
+  const stream = sourceMode() === 'mic' ? await captureMic() : await captureZoomAudio();
+  if (!stream) {
+    ctx.close().catch(() => {});
+    return;
+  }
+  const track = stream.getAudioTracks()[0];
+  state.audioCtx = ctx;
   state.stream = stream;
   state.track = track;
   state.running = true;
+  state.autoPauseUntil = 0;
   track.addEventListener('ended', stop);
   stream.getVideoTracks()[0]?.addEventListener('ended', stop);
   updateButtons();
   setSttState('Menyiapkan…', true);
-  startMeter(track);
+  startMeter(track, ctx);
+  keepAwake();
   await startEngine();
 }
 
@@ -345,6 +401,10 @@ async function stop() {
   state.stream?.getTracks().forEach((t) => t.stop());
   state.stream = null;
   state.track = null;
+  state.wakeLock?.release().catch(() => {});
+  state.wakeLock = null;
+  state.audioCtx?.close().catch(() => {});
+  state.audioCtx = null;
   updateButtons();
   setSttState('Belum mendengarkan', false);
 }
@@ -402,7 +462,9 @@ function onKey(e) {
 function initControls() {
   fillSelect($('#ansLang'), LANG_OPTIONS, S.lang);
   fillSelect($('#ansLen'), LENGTH_OPTIONS, S.length);
-  $('#engine').value = S.sttEngine;
+  $('#source').value = sourceMode();
+  updateButtons();
+  if (!('documentPictureInPicture' in window)) $('#btnPip').hidden = true;
   $('#sttLang').value = S.sttLang;
   $('#autoAnswer').checked = S.autoAnswer;
   setFont(S.fontSize);
@@ -410,6 +472,16 @@ function initControls() {
   $('#ansLang').addEventListener('change', (e) => { S.lang = e.target.value; saveSettings(S); });
   $('#ansLen').addEventListener('change', (e) => { S.length = e.target.value; saveSettings(S); });
   $('#autoAnswer').addEventListener('change', (e) => { S.autoAnswer = e.target.checked; saveSettings(S); });
+  $('#source').addEventListener('change', async (e) => {
+    S.source = e.target.value;
+    saveSettings(S);
+    showNotice('');
+    if (state.running) {
+      await stop();
+      toast('Sumber suara diganti. Tekan Mulai lagi.');
+    }
+    updateButtons();
+  });
   $('#engine').addEventListener('change', (e) => {
     S.sttEngine = e.target.value;
     if (S.sttEngine === 'browser' && S.sttLang === 'auto') {
@@ -422,7 +494,7 @@ function initControls() {
   });
   $('#sttLang').addEventListener('change', (e) => {
     S.sttLang = e.target.value;
-    if (S.sttLang === 'auto' && S.sttEngine === 'browser') {
+    if (S.sttLang === 'auto' && engineMode() === 'browser') {
       toast('Mode campuran hanya untuk Transkripsi AI; mesin bawaan Chrome akan memakai Bahasa Indonesia.');
     }
     saveSettings(S);
@@ -448,6 +520,9 @@ function initControls() {
     answer(q);
   });
   document.addEventListener('keydown', onKey);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.running) keepAwake();
+  });
 }
 
 async function init() {
@@ -461,6 +536,7 @@ async function init() {
   if (status && !status.llm) {
     showNotice('Server belum punya API key AI. Isi <code>GROQ_API_KEY</code> (gratis di console.groq.com) di <b>Vercel → Settings → Environment Variables</b>, lalu redeploy.');
   }
+  $('#engine').value = engineMode();
   const opt = $('#engine').querySelector('option[value=whisper]');
   if (status?.stt) opt.textContent = `Transkripsi AI — ${status.stt.provider} · ${status.stt.model.replace(/^.*\//, '')}`;
   else if (status) opt.textContent = 'Transkripsi AI — butuh OPENROUTER/GROQ key';

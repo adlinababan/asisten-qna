@@ -44,6 +44,18 @@
 
       <h3 style="margin:20px 0 8px;font-size:15px">Dokumen tersimpan <span id="docCount" class="muted small"></span></h3>
       <div id="docList" class="doclist"></div>
+
+      <div class="transfer">
+        <div>
+          <strong>Pindahkan ke HP / perangkat lain</strong>
+          <p class="muted small">Dokumen dan pengaturan disimpan per browser. Ekspor menjadi satu file, kirim ke HP (misalnya lewat WhatsApp atau Google Drive), lalu buka aplikasi ini di HP dan pilih <b>Impor</b>.</p>
+        </div>
+        <div class="row">
+          <button class="btn" id="btnExport">⬇ Ekspor</button>
+          <button class="btn" id="btnImport">⬆ Impor</button>
+          <input type="file" id="importInput" accept=".json,application/json" hidden />
+        </div>
+      </div>
     </section>
 
     <!-- 2. Profil & acara -->

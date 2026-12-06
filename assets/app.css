@@ -229,3 +229,33 @@ body.pip #answersPanel { height: 100vh; }
 body.pip #answers { max-height: none; flex: 1; }
 body.pip .answers-bar h2 { font-size: 13px; }
 body.pip .answer-card:not(.latest) { opacity: 0.55; }
+
+.transfer { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: var(--accent-soft); }
+.transfer p { margin: 2px 0 0; max-width: 620px; }
+
+/* ---------- HP / layar kecil ---------- */
+@media (max-width: 700px) {
+  .top { flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px; }
+  .brand small { display: none; }
+  .top nav a { padding: 6px 9px; font-size: 13px; }
+  .badge { margin-left: 0; width: 100%; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+  .live { padding: 10px; }
+  .wrap { padding: 12px; }
+  .card { padding: 14px; }
+  .controls { gap: 10px; }
+  .controls > .row, .controls > .row .btn { width: 100%; justify-content: center; }
+  .ctl { flex: 1 1 calc(50% - 10px); min-width: 0; }
+  .ctl select { width: 100%; }
+  .listen-state { min-width: 0; width: 100%; }
+  .meter { width: 100%; }
+  .cols { gap: 12px; margin-top: 12px; }
+  #answersHome { order: -1; }
+  .answers-bar #btnAnswerLast { flex: 1 1 100%; justify-content: center; padding: 12px; font-size: 16px; }
+  .answers-bar kbd { display: none; }
+  #answers, #transcript { max-height: none; min-height: 200px; }
+  .panel { min-height: 0; }
+  .line .btn { visibility: visible; }
+  /* saat mendengarkan di HP, sembunyikan pengaturan agar jawaban langsung terlihat */
+  body.running .controls .ctl, body.running .controls .toggle, body.running #help { display: none; }
+  body.running .top .badge { display: none; }
+}

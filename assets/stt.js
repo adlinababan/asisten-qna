@@ -7,11 +7,11 @@ export function browserVersion() {
   return m ? parseInt(m[1], 10) : 0;
 }
 
-export function webSpeechSupport() {
+export function webSpeechSupport(needTrack = true) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return { ok: false, reason: 'Browser ini tidak memiliki Web Speech API. Gunakan Google Chrome atau Microsoft Edge versi terbaru, atau pilih mesin "Transkripsi AI".' };
   const v = browserVersion();
-  if (v && v < 135) {
+  if (needTrack && v && v < 135) {
     return { ok: false, reason: `Browser versi ${v} belum bisa mengenali audio dari Zoom (butuh versi 135 atau lebih baru). Perbarui Chrome/Edge, atau pilih mesin "Transkripsi AI".` };
   }
   return { ok: true };
@@ -36,7 +36,7 @@ export class WebSpeechEngine {
 
   _spawn() {
     if (!this.running) return;
-    if (this.track.readyState !== 'live') {
+    if (this.track && this.track.readyState !== 'live') {
       this.running = false;
       this.onError('ended', 'Audio berhenti dibagikan.');
       return;
@@ -88,7 +88,8 @@ export class WebSpeechEngine {
     };
 
     try {
-      rec.start(this.track);
+      if (this.track) rec.start(this.track);
+      else rec.start(); // mode mikrofon: langsung dari mikrofon perangkat
       this.rec = rec;
     } catch (err) {
       this.running = false;
@@ -190,8 +191,8 @@ export class WhisperEngine {
    * send(wavBlob) → Promise<string>  (memanggil /api/transcribe)
    * minGapMs: jarak minimum antar-request agar aman di batas gratis Groq.
    */
-  constructor({ track, send, onText, onError, onState, minGapMs = 5000, silenceMs = 900, maxSegmentSec = 20 }) {
-    Object.assign(this, { track, send, minGapMs });
+  constructor({ track, send, onText, onError, onState, ctx = null, minGapMs = 5000, silenceMs = 900, maxSegmentSec = 20 }) {
+    Object.assign(this, { track, send, minGapMs, sharedCtx: ctx });
     this.onText = onText || (() => {});
     this.onError = onError || (() => {});
     this.onState = onState || (() => {});
@@ -204,15 +205,22 @@ export class WhisperEngine {
   }
 
   async start() {
-    this.ctx = new AudioContext();
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
-    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }));
-    await this.ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
+    this.ctx = this.sharedCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (this.ctx.state === 'suspended') await this.ctx.resume().catch(() => {});
     this.src = this.ctx.createMediaStreamSource(new MediaStream([this.track]));
-    this.node = new AudioWorkletNode(this.ctx, 'qna-capture');
     this.mute = this.ctx.createGain();
     this.mute.gain.value = 0;
+    try {
+      const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }));
+      await this.ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      this.node = new AudioWorkletNode(this.ctx, 'qna-capture');
+      this.node.port.onmessage = (e) => this._frames(e.data);
+    } catch {
+      // Cadangan untuk browser lama / beberapa versi Safari.
+      this.node = this.ctx.createScriptProcessor(4096, 1, 1);
+      this.node.onaudioprocess = (e) => this._frames(e.inputBuffer.getChannelData(0).slice(0));
+    }
     this.src.connect(this.node);
     this.node.connect(this.mute);
     this.mute.connect(this.ctx.destination);
@@ -220,7 +228,6 @@ export class WhisperEngine {
     this.blockLen = Math.round(this.sr * BLOCK_SEC);
     this.acc = new Float32Array(this.blockLen);
     this.accN = 0;
-    this.node.port.onmessage = (e) => this._frames(e.data);
     this.running = true;
     this.pumpTimer = setInterval(() => this._pump(), 200);
     this.onState('listening');
@@ -332,7 +339,8 @@ export class WhisperEngine {
     try {
       this.node?.disconnect();
       this.src?.disconnect();
-      await this.ctx?.close();
+      this.mute?.disconnect();
+      if (!this.sharedCtx) await this.ctx?.close();
     } catch {
       /* abaikan */
     }

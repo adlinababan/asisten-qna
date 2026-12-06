@@ -31,9 +31,15 @@
             <div class="meter" title="Level suara dari Zoom"><i id="meter"></i></div>
           </div>
         </div>
+        <label class="ctl"><span>Sumber suara</span>
+          <select id="source">
+            <option value="zoom">Audio Zoom di laptop ini</option>
+            <option value="mic">Mikrofon — HP di dekat speaker</option>
+          </select>
+        </label>
         <label class="ctl"><span>Mesin speech-to-text</span>
           <select id="engine">
-            <option value="browser">Chrome/Edge bawaan — tanpa API key</option>
+            <option value="browser">Bawaan browser — gratis, tanpa API key</option>
             <option value="whisper">Transkripsi AI — lebih akurat</option>
           </select>
         </label>
@@ -53,17 +59,17 @@
       <details class="help" id="help">
         <summary>Cara memakai (baca sekali sebelum acara)</summary>
         <ol>
-          <li>Unggah paper Anda di halaman <a href="./dokumen.html">Dokumen &amp; Prompt</a>, isi profil dan konteks acara.</li>
-          <li>Masuk ke Zoom seperti biasa. Lalu klik <b>Mulai dengarkan Zoom</b> dan pilih sumber suara:
+          <li>Unggah paper Anda di halaman <a href="./dokumen.html">Dokumen &amp; Prompt</a>, isi profil dan konteks acara. Untuk memakai di HP, gunakan tombol <b>Ekspor</b> di laptop lalu <b>Impor</b> di HP.</li>
+          <li><b>Cara A — pakai HP (paling mudah):</b> buka aplikasi ini di HP, pilih sumber suara <b>Mikrofon</b>, letakkan HP di dekat <b>speaker laptop</b> (jangan pakai headset di laptop), lalu tekan <b>Mulai</b> dan izinkan mikrofon. Laptop tetap dipakai untuk presentasi PPT di Zoom seperti biasa.</li>
+          <li><b>Cara B — di laptop yang sama:</b> pilih sumber suara <b>Audio Zoom</b>, klik <b>Mulai</b>, lalu di jendela pilihan Chrome:
             <ul>
-              <li><b>Zoom desktop di Windows:</b> pilih tab <i>Seluruh layar</i> → nyalakan <i>Bagikan juga audio sistem</i>.</li>
-              <li><b>Zoom desktop di Mac:</b> perbarui Chrome (versi 141+), pilih <i>Jendela</i>/<i>Seluruh layar</i> → nyalakan opsi audio sistem. Jika opsinya tidak muncul, pakai cara berikut.</li>
-              <li><b>Zoom versi web</b> (buka link Zoom → <i>Join from your browser</i>) di tab Chrome: pilih <i>Tab Chrome</i> → tab Zoom → nyalakan <i>Bagikan juga audio tab</i>. Cara ini bekerja di Windows maupun Mac.</li>
+              <li><b>Windows + Zoom desktop:</b> tab <i>Seluruh layar</i> → nyalakan <i>Bagikan juga audio sistem</i> → klik <i>Sembunyikan</i> pada bar berbagi (jangan klik <i>Berhenti</i>). Ini terpisah dari share screen Zoom dan tidak terlihat oleh peserta. Di Zoom, tetap share jendela <i>PowerPoint Slide Show</i>, bukan <i>Screen</i>. Atur speaker Zoom ke <i>Same as System</i>.</li>
+              <li><b>Mac + Zoom desktop:</b> Chrome versi 141+ → <i>Jendela</i>/<i>Seluruh layar</i> → nyalakan audio sistem.</li>
+              <li><b>Zoom versi web</b> di tab Chrome: pilih <i>Tab Chrome</i> → tab Zoom → nyalakan <i>Bagikan juga audio tab</i>.</li>
             </ul>
           </li>
-          <li>Yang didengar hanya suara dari Zoom (penanya/moderator), bukan mikrofon Anda.</li>
-          <li>Pertanyaan yang terdeteksi akan dijawab otomatis. Anda juga bisa menekan <kbd>Spasi</kbd> (atau tombol ⚡) untuk menjawab kalimat terakhir, klik <b>Jawab</b> pada baris transkrip, atau mengetik pertanyaan sendiri.</li>
-          <li>Klik <b>⧉ Jendela melayang</b> agar jawaban tetap terlihat di atas jendela Zoom.</li>
+          <li>Pertanyaan yang terdeteksi akan dijawab otomatis. Anda juga bisa menekan <b>⚡ Jawab terakhir</b> (<kbd>Spasi</kbd> di laptop), menekan <b>Jawab</b> pada baris transkrip, atau mengetik pertanyaan sendiri. Di mode mikrofon, deteksi otomatis dijeda 15 detik setelah jawaban muncul, supaya suara Anda sendiri saat membacakan jawaban tidak dianggap pertanyaan baru.</li>
+          <li>Di laptop, klik <b>⧉ Jendela melayang</b> agar jawaban tetap terlihat di atas Zoom.</li>
         </ol>
       </details>
     </section>

@@ -240,6 +240,57 @@ function initUpload() {
   });
 }
 
+// ---------------------------------------------------------------- ekspor / impor
+const PORTABLE_SETTINGS = ['profile', 'event', 'lang', 'length', 'prompt', 'model', 'skipRefs'];
+
+async function exportData() {
+  const all = await listDocs();
+  const settings = Object.fromEntries(PORTABLE_SETTINGS.map((k) => [k, S[k]]));
+  const data = { app: 'asisten-qna', version: 1, exportedAt: new Date().toISOString(), settings, docs: all };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `asisten-qna-data-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(`Diekspor: ${all.length} dokumen + pengaturan.`);
+}
+
+async function importData(file) {
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    return toast('File tidak valid (bukan JSON).');
+  }
+  if (data?.app !== 'asisten-qna' || !Array.isArray(data.docs)) return toast('Ini bukan file ekspor Asisten Q&A.');
+  let n = 0;
+  for (const d of data.docs) {
+    if (d && typeof d.id === 'string' && Array.isArray(d.chunks)) {
+      await putDoc(d);
+      n++;
+    }
+  }
+  if (data.settings && typeof data.settings === 'object') {
+    for (const k of PORTABLE_SETTINGS) if (k in data.settings) S[k] = data.settings[k];
+    saveSettings(S);
+  }
+  toast(`Diimpor: ${n} dokumen + pengaturan. Memuat ulang…`);
+  setTimeout(() => location.reload(), 900);
+}
+
+function initTransfer() {
+  $('#btnExport').addEventListener('click', () => exportData().catch((e) => toast('Gagal ekspor: ' + e.message)));
+  $('#btnImport').addEventListener('click', () => $('#importInput').click());
+  $('#importInput').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) importData(f).catch((err) => toast('Gagal impor: ' + err.message));
+  });
+}
+
 // ---------------------------------------------------------------- uji jawaban
 function initTest() {
   $('#testForm').addEventListener('submit', async (e) => {
@@ -281,6 +332,7 @@ function initModel(status) {
 
 initSettings();
 initUpload();
+initTransfer();
 initTest();
 initBadge().then(initModel);
 refresh();

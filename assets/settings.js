@@ -9,7 +9,8 @@ export const DEFAULTS = {
   length: 'singkat', // singkat | sedang | panjang
   model: '', // kosong = model default server (pilihan hanya untuk OpenRouter)
   prompt: '', // kosong = pakai DEFAULT_PROMPT
-  sttEngine: 'browser', // browser | whisper
+  sttEngine: '', // '' = otomatis (Transkripsi AI bila tersedia) | browser | whisper
+  source: '', // '' = otomatis (HP → mic, laptop → zoom) | zoom | mic
   sttLang: 'id', // id | en | auto (auto hanya untuk whisper)
   autoAnswer: true,
   fontSize: 22,
